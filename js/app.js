@@ -2353,28 +2353,60 @@ function receiptDisplayDate(value){
 function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(p.nextDueDate))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
 function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(p.nextDueDate)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
 async function receiptDomToCanvas(p){
-  // Imagen del comprobante, con la misma jerarquía visual que la tarjeta en pantalla.
-  // Se exporta únicamente .receipt; el diálogo y sus botones quedan fuera.
-  const scale=3,width=900,pad=58,inner=width-pad*2;
-  const rows=[["Cliente",p.clientName||"—"],["Periodo",monthLabel(p.month||"")],["Fecha de pago",receiptDisplayDate(p.paidDate)],["Método",p.method||"Efectivo"]];
-  const hasNext=!!p.nextDueDate;
-  const height=hasNext?1120:1015;
-  const canvas=document.createElement("canvas");canvas.width=width*scale;canvas.height=height*scale;
-  const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo crear el lienzo del comprobante.");ctx.scale(scale,scale);
-  ctx.fillStyle="#ffffff";ctx.fillRect(0,0,width,height);
-  const roundRect=(x,y,w,h,r,fill,stroke)=>{ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}};
-  const txt=(v,x,y,size,weight="400",color="#111827",align="left")=>{ctx.font=`${weight} ${size}px Arial, sans-serif`;ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline="middle";ctx.fillText(String(v),x,y);};
-  const rule=y=>{ctx.strokeStyle="#edf0f4";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(pad+2,y);ctx.lineTo(width-pad-2,y);ctx.stroke();};
-  roundRect(24,24,width-48,height-48,42,"#ffffff","#e7ebf2");
-  txt("CAHESA",width/2,112,54,"900","#000000","center");
-  txt("COMPROBANTE DE PAGO",width/2,174,25,"500","#64748b","center");
-  let y=300;
-  for(const [label,value] of rows){txt(label,pad,y, 30,"400");txt(value,width-pad,y,30,"800","#111827","right");y+=98;rule(y-48);}
-  y+=4;txt("Total pagado",pad,y,38,"400");txt(money(p.amount),width-pad,y,42,"800","#111827","right");y+=100;rule(y-50);
-  if(hasNext){txt("Próximo pago",pad,y,30,"400");txt(receiptDisplayDate(p.nextDueDate),width-pad,y,30,"800","#111827","right");y+=98;rule(y-48);}
-  if(p.note){y+=24;txt(p.note,pad,y,24,"400","#64748b");y+=62;}
-  y+=30;txt("✓ PAGO REGISTRADO",width/2,y,34,"800","#111827","center");txt("Comprobante generado por CAHESA",width/2,y+66,25,"400","#64748b","center");
-  return canvas;
+  // Captura el elemento real que se muestra en pantalla, no una reconstrucción.
+  // Al clonar únicamente .receipt, el diálogo y sus botones quedan excluidos.
+  const source=$("#receiptContent .receipt");
+  if(!source)throw new Error("No se encontró el comprobante visible.");
+  if(document.fonts?.ready)await document.fonts.ready;
+  const rect=source.getBoundingClientRect();
+  const width=Math.ceil(rect.width);
+  const height=Math.ceil(rect.height);
+  if(!width||!height)throw new Error("El comprobante no tiene dimensiones visibles.");
+
+  const clone=source.cloneNode(true);
+  const copyComputedStyles=(original,copy)=>{
+    const computed=getComputedStyle(original);
+    let css="";
+    for(let i=0;i<computed.length;i++){
+      const prop=computed[i];
+      css+=`${prop}:${computed.getPropertyValue(prop)};`;
+    }
+    copy.setAttribute("style",css);
+    const originals=original.children, copies=copy.children;
+    for(let i=0;i<originals.length;i++){
+      if(copies[i])copyComputedStyles(originals[i],copies[i]);
+    }
+  };
+  copyComputedStyles(source,clone);
+  clone.style.margin="0";
+  clone.style.width=`${width}px`;
+  clone.style.height=`${height}px`;
+  clone.style.boxSizing="border-box";
+
+  const serialized=new XMLSerializer().serializeToString(clone);
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xhtml="http://www.w3.org/1999/xhtml" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject x="0" y="0" width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;background:#fff;">${serialized}</div></foreignObject></svg>`;
+  const svgBlob=new Blob([svg],{type:"image/svg+xml;charset=utf-8"});
+  const objectUrl=URL.createObjectURL(svgBlob);
+  try{
+    const image=new Image();
+    await new Promise((resolve,reject)=>{
+      image.onload=resolve;
+      image.onerror=()=>reject(new Error("No se pudo renderizar la captura del comprobante."));
+      image.src=objectUrl;
+    });
+    const scale=Math.min(3,Math.max(2,window.devicePixelRatio||2));
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.round(width*scale);
+    canvas.height=Math.round(height*scale);
+    const ctx=canvas.getContext("2d");
+    if(!ctx)throw new Error("No se pudo crear la imagen del comprobante.");
+    ctx.fillStyle="#ffffff";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    return canvas;
+  }finally{
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 function receiptCanvasFile(p){return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"})):reject(new Error("No se pudo generar la imagen.")),"image/png",1)));}
 async function openReceiptDialog(p){
