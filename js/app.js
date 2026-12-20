@@ -2353,62 +2353,34 @@ function receiptDisplayDate(value){
 function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(p.nextDueDate))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
 function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(p.nextDueDate)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
 async function receiptDomToCanvas(p){
-  // Captura el elemento real que se muestra en pantalla, no una reconstrucción.
-  // Al clonar únicamente .receipt, el diálogo y sus botones quedan excluidos.
+  // Captura únicamente el cuadro real del comprobante, tal como se ve en la PWA.
   const source=$("#receiptContent .receipt");
   if(!source)throw new Error("No se encontró el comprobante visible.");
   if(document.fonts?.ready)await document.fonts.ready;
-  const rect=source.getBoundingClientRect();
-  const width=Math.ceil(rect.width);
-  const height=Math.ceil(rect.height);
-  if(!width||!height)throw new Error("El comprobante no tiene dimensiones visibles.");
-
-  const clone=source.cloneNode(true);
-  const copyComputedStyles=(original,copy)=>{
-    const computed=getComputedStyle(original);
-    let css="";
-    for(let i=0;i<computed.length;i++){
-      const prop=computed[i];
-      css+=`${prop}:${computed.getPropertyValue(prop)};`;
-    }
-    copy.setAttribute("style",css);
-    const originals=original.children, copies=copy.children;
-    for(let i=0;i<originals.length;i++){
-      if(copies[i])copyComputedStyles(originals[i],copies[i]);
-    }
-  };
-  copyComputedStyles(source,clone);
-  clone.style.margin="0";
-  clone.style.width=`${width}px`;
-  clone.style.height=`${height}px`;
-  clone.style.boxSizing="border-box";
-
-  const serialized=new XMLSerializer().serializeToString(clone);
-  const svg=`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xhtml="http://www.w3.org/1999/xhtml" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject x="0" y="0" width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;background:#fff;">${serialized}</div></foreignObject></svg>`;
-  const svgBlob=new Blob([svg],{type:"image/svg+xml;charset=utf-8"});
-  const objectUrl=URL.createObjectURL(svgBlob);
-  try{
-    const image=new Image();
-    await new Promise((resolve,reject)=>{
-      image.onload=resolve;
-      image.onerror=()=>reject(new Error("No se pudo renderizar la captura del comprobante."));
-      image.src=objectUrl;
-    });
-    const scale=Math.min(3,Math.max(2,window.devicePixelRatio||2));
-    const canvas=document.createElement("canvas");
-    canvas.width=Math.round(width*scale);
-    canvas.height=Math.round(height*scale);
-    const ctx=canvas.getContext("2d");
-    if(!ctx)throw new Error("No se pudo crear la imagen del comprobante.");
-    ctx.fillStyle="#ffffff";
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    return canvas;
-  }finally{
-    URL.revokeObjectURL(objectUrl);
+  if(typeof window.html2canvas!=="function"){
+    throw new Error("No se cargó el motor de captura. Comprueba la conexión e inténtalo de nuevo.");
   }
+  // html2canvas renderiza el DOM/CSS real; no reconstruye el ticket ni incluye los botones.
+  const canvas=await window.html2canvas(source,{
+    backgroundColor:"#ffffff",
+    scale:Math.max(2,Math.min(3,window.devicePixelRatio||2)),
+    useCORS:true,
+    allowTaint:false,
+    logging:false,
+    imageTimeout:10000,
+    removeContainer:true
+  });
+  if(!canvas.width||!canvas.height)throw new Error("La captura del comprobante quedó vacía.");
+  return canvas;
 }
-function receiptCanvasFile(p){return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"})):reject(new Error("No se pudo generar la imagen.")),"image/png",1)));}
+function receiptCanvasFile(p){
+  return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>{
+    if(typeof canvas.toBlob!=="function"){reject(new Error("El navegador no permite exportar la imagen."));return;}
+    canvas.toBlob(blob=>blob
+      ?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"}))
+      :reject(new Error("No se pudo generar la imagen.")),"image/png",1);
+  }));
+}
 async function openReceiptDialog(p){
   const d=$("#receiptDialog");
   if(!d)return;
@@ -2419,15 +2391,14 @@ async function openReceiptDialog(p){
   d.showModal();
   const shareBtn=$("#shareReceiptBtn");
   const downloadBtn=$("#downloadReceiptImageBtn");
-  shareBtn?.setAttribute("disabled","disabled");
-  downloadBtn?.setAttribute("disabled","disabled");
+  shareBtn?.removeAttribute("disabled");
+  downloadBtn?.removeAttribute("disabled");
   try{
     d._receiptFile=await receiptCanvasFile(p);
-    shareBtn?.removeAttribute("disabled");
-    downloadBtn?.removeAttribute("disabled");
   }catch(e){
+    d._receiptFile=null;
     console.error("CAHESA: no se pudo preparar el ticket como imagen",e);
-    toast("No se pudo preparar el ticket como imagen.","error");
+    toast("No se pudo generar la imagen. Imprimir sigue disponible; vuelve a intentar compartir o guardar.","error");
   }
 }
 function printReceipt(){const content=$("#receiptContent")?.innerHTML||"",w=window.open("","_blank","width=480,height=760");if(!w){toast("El navegador bloqueó la ventana de impresión.","error");return}w.document.write(`<html><head><title>Comprobante CAHESA</title><style>body{font-family:Arial;padding:20px}.receipt{max-width:380px;margin:auto;border:1px solid #ddd;border-radius:16px;padding:22px}.receipt-line,.receipt-total{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #eee}.receipt-total{font-size:20px}.receipt-ok{text-align:center;font-weight:800;margin:18px 0}</style></head><body>${content}</body></html>`);w.document.close();setTimeout(()=>w.print(),150)}
