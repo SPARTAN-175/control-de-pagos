@@ -2343,7 +2343,7 @@ function openClientHistoryDialog(clientId){
   $("#clientHistoryDialog").showModal();
 }
 function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(p.paidDate||"—")}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo vencimiento</span><strong>${escapeHtml(p.nextDueDate)}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
-function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${p.paidDate||"—"}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
+function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${p.paidDate||"—"}\nPróximo pago: ${p.nextDueDate||"—"}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
 async function receiptDomToCanvas(p){
   // Generamos el ticket directamente con Canvas. Esto evita foreignObject/SVG,
   // que en algunos navegadores Android falla al convertir HTML a imagen.
