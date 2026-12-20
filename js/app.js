@@ -2353,34 +2353,18 @@ function receiptDisplayDate(value){
 function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(p.nextDueDate))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
 function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(p.nextDueDate)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
 async function receiptDomToCanvas(p){
-  // Captura únicamente el cuadro real del comprobante, tal como se ve en la PWA.
   const source=$("#receiptContent .receipt");
-  if(!source)throw new Error("No se encontró el comprobante visible.");
+  if(!source)throw new Error("No se encontró el cuadro del comprobante.");
   if(document.fonts?.ready)await document.fonts.ready;
-  if(typeof window.html2canvas!=="function"){
-    throw new Error("No se cargó el motor de captura. Comprueba la conexión e inténtalo de nuevo.");
-  }
-  // html2canvas renderiza el DOM/CSS real; no reconstruye el ticket ni incluye los botones.
+  if(typeof window.html2canvas!=="function")throw new Error("No se cargó html2canvas. Revisa tu conexión.");
   const canvas=await window.html2canvas(source,{
-    backgroundColor:"#ffffff",
-    scale:Math.max(2,Math.min(3,window.devicePixelRatio||2)),
-    useCORS:true,
-    allowTaint:false,
-    logging:false,
-    imageTimeout:10000,
-    removeContainer:true
+    backgroundColor:"#ffffff",scale:Math.max(2,Math.min(3,window.devicePixelRatio||2)),
+    useCORS:true,allowTaint:false,logging:false,imageTimeout:10000
   });
-  if(!canvas.width||!canvas.height)throw new Error("La captura del comprobante quedó vacía.");
+  if(!canvas.width||!canvas.height)throw new Error("La captura quedó vacía.");
   return canvas;
 }
-function receiptCanvasFile(p){
-  return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>{
-    if(typeof canvas.toBlob!=="function"){reject(new Error("El navegador no permite exportar la imagen."));return;}
-    canvas.toBlob(blob=>blob
-      ?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"}))
-      :reject(new Error("No se pudo generar la imagen.")),"image/png",1);
-  }));
-}
+function receiptCanvasFile(p){return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"})):reject(new Error("No se pudo generar la imagen.")),"image/png",1)));}
 async function openReceiptDialog(p){
   const d=$("#receiptDialog");
   if(!d)return;
@@ -2388,17 +2372,18 @@ async function openReceiptDialog(p){
   d.dataset.receiptJson=JSON.stringify(p);
   d._receiptFile=null;
   $("#receiptContent").innerHTML=receiptHtml(p);
+  const shareBtn=$("#shareReceiptBtn"),downloadBtn=$("#downloadReceiptImageBtn");
+  // Los botones permanecen habilitados mientras se prepara la imagen.
+  shareBtn?.removeAttribute("disabled");downloadBtn?.removeAttribute("disabled");
   d.showModal();
-  const shareBtn=$("#shareReceiptBtn");
-  const downloadBtn=$("#downloadReceiptImageBtn");
-  shareBtn?.removeAttribute("disabled");
-  downloadBtn?.removeAttribute("disabled");
   try{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     d._receiptFile=await receiptCanvasFile(p);
+    shareBtn?.removeAttribute("disabled");downloadBtn?.removeAttribute("disabled");
   }catch(e){
     d._receiptFile=null;
-    console.error("CAHESA: no se pudo preparar el ticket como imagen",e);
-    toast("No se pudo generar la imagen. Imprimir sigue disponible; vuelve a intentar compartir o guardar.","error");
+    console.error("CAHESA: error al capturar comprobante",e);
+    toast("No se pudo preparar la imagen. Comprueba tu conexión e inténtalo de nuevo.","error");
   }
 }
 function printReceipt(){const content=$("#receiptContent")?.innerHTML||"",w=window.open("","_blank","width=480,height=760");if(!w){toast("El navegador bloqueó la ventana de impresión.","error");return}w.document.write(`<html><head><title>Comprobante CAHESA</title><style>body{font-family:Arial;padding:20px}.receipt{max-width:380px;margin:auto;border:1px solid #ddd;border-radius:16px;padding:22px}.receipt-line,.receipt-total{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #eee}.receipt-total{font-size:20px}.receipt-ok{text-align:center;font-weight:800;margin:18px 0}</style></head><body>${content}</body></html>`);w.document.close();setTimeout(()=>w.print(),150)}
