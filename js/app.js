@@ -2340,8 +2340,9 @@ function openClientHistoryDialog(clientId){
     if(p.nextDueDate||p.dueDate)return p;
     const covered=Array.isArray(p.coveredMonths)&&p.coveredMonths.length?p.coveredMonths.slice().sort().at(-1):p.month;
     const day=Number(p.paymentDay)||getPaymentDay(client||{});
-    const inferred=covered?monthDayDueDate(covered,day):nextDueForPaymentDay(day,dateFromIso(p.paidDate)||new Date());
-    return {...p,nextDueDate:inferred};
+    const coveredDue=covered?monthDayDueDate(covered,day):"";
+    const inferred=coveredDue?addMonths(coveredDue,1):nextDueForPaymentDay(day,dateFromIso(p.paidDate)||new Date());
+    return {...p,nextDueDate:inferred,paymentDay:day};
   });
   $("#clientHistoryTitle").textContent=client?.name||rows[0]?.clientName||"Historial";
   $("#clientHistorySummary").textContent=`${rows.length} pago${rows.length===1?"":"s"} registrado${rows.length===1?"":"s"}`;
@@ -2383,23 +2384,37 @@ async function receiptDomToCanvas(p){
   if(!source)throw new Error("No se encontró el cuadro del comprobante.");
   if(document.fonts?.ready)await document.fonts.ready;
   const capture=await loadCahesaHtml2Canvas();
-  const scale=Math.max(2,Math.min(3,window.devicePixelRatio||2));
+  const cssWidth=Math.min(430,Math.round(source.getBoundingClientRect().width||430));
   const inner=await capture(source,{
-    backgroundColor:"#ffffff",scale,useCORS:true,allowTaint:false,
-    logging:false,imageTimeout:10000
+    backgroundColor:"#ffffff",
+    scale:Math.max(2,Math.min(3,window.devicePixelRatio||2)),
+    width:cssWidth,
+    windowWidth:cssWidth,
+    useCORS:true,allowTaint:false,logging:false,imageTimeout:10000,
+    onclone:clonedDoc=>{
+      const cloned=clonedDoc.querySelector("#receiptContent .receipt");
+      if(cloned){
+        cloned.style.width=`${cssWidth}px`;
+        cloned.style.maxWidth=`${cssWidth}px`;
+        cloned.style.minWidth=`${cssWidth}px`;
+        cloned.style.boxSizing="border-box";
+        cloned.style.margin="0";
+      }
+    }
   });
   if(!inner.width||!inner.height)throw new Error("La captura del comprobante quedó vacía.");
-  // Añadir el borde gris claro redondeado del comprobante, sin incluir botones.
-  const pad=Math.max(2,Math.round(scale*1.5));
+  const scale=inner.width/cssWidth;
+  const pad=Math.ceil(5*scale);
+  const borderWidth=Math.max(2,Math.ceil(3*scale));
   const canvas=document.createElement("canvas");
   canvas.width=inner.width+pad*2;canvas.height=inner.height+pad*2;
   const ctx=canvas.getContext("2d");
   if(!ctx)throw new Error("No se pudo preparar la imagen del comprobante.");
   ctx.fillStyle="#ffffff";ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.drawImage(inner,pad,pad);
-  ctx.strokeStyle="#e1e5e8";ctx.lineWidth=Math.max(1,scale);
-  const radius=22*scale;
-  const x=ctx.lineWidth/2,y=ctx.lineWidth/2,w=canvas.width-ctx.lineWidth,h=canvas.height-ctx.lineWidth;
+  ctx.strokeStyle="#e1e5e8";ctx.lineWidth=borderWidth;
+  const radius=20*scale;
+  const x=borderWidth/2,y=borderWidth/2,w=canvas.width-borderWidth,h=canvas.height-borderWidth;
   ctx.beginPath();
   ctx.moveTo(x+radius,y);ctx.lineTo(x+w-radius,y);ctx.quadraticCurveTo(x+w,y,x+w,y+radius);
   ctx.lineTo(x+w,y+h-radius);ctx.quadraticCurveTo(x+w,y+h,x+w-radius,y+h);
