@@ -2342,69 +2342,38 @@ function openClientHistoryDialog(clientId){
   $("#clientHistoryList").innerHTML=rows.length?rows.map(p=>`<button type="button" class="history-row history-clickable" data-open-receipt='${escapeHtml(JSON.stringify(p))}'><div><strong>${escapeHtml(p.paidDate||"")}</strong><span>${escapeHtml(p.method||"Efectivo")} · Folio ${escapeHtml(p.receiptNumber||p.id)}</span></div><strong class="amount-positive">${money(p.amount)}</strong></button>`).join(""):`<div class="empty-state">Este cliente todavía no tiene pagos.</div>`;
   $("#clientHistoryDialog").showModal();
 }
-function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(p.paidDate||"—")}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo vencimiento</span><strong>${escapeHtml(p.nextDueDate)}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
-function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${p.paidDate||"—"}\nPróximo pago: ${p.nextDueDate||"—"}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
+function receiptDisplayDate(value){
+  if(!value)return "—";
+  const raw=String(value).trim();
+  const match=raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(match)return `${match[3]}/${match[2]}/${match[1]}`;
+  const parsed=new Date(raw);
+  return Number.isNaN(parsed.getTime())?raw:new Intl.DateTimeFormat("es-MX",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"UTC"}).format(parsed);
+}
+function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(p.nextDueDate))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
+function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(p.nextDueDate)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
 async function receiptDomToCanvas(p){
-  // Generamos el ticket directamente con Canvas. Esto evita foreignObject/SVG,
-  // que en algunos navegadores Android falla al convertir HTML a imagen.
-  const scale=3;
-  const width=900;
-  const pad=88;
-  const inner=width-pad*2;
-  const rows=[];
-  rows.push(["Cliente", p.clientName||"—"]);
-  rows.push(["Periodo", monthLabel(p.month||"")]);
-  rows.push(["Fecha de pago", p.paidDate||"—"]);
-  rows.push(["Método", p.method||"Efectivo"]);
-  if(p.nextDueDate) rows.push(["Próximo vencimiento", p.nextDueDate]);
-
-  const height=1080 + (p.nextDueDate ? 74 : 0) + (p.note ? 70 : 0);
-  const canvas=document.createElement("canvas");
-  canvas.width=width*scale;
-  canvas.height=height*scale;
-  const ctx=canvas.getContext("2d");
-  if(!ctx) throw new Error("No se pudo crear el lienzo del comprobante.");
-  ctx.scale(scale,scale);
-  ctx.fillStyle="#ffffff";
-  ctx.fillRect(0,0,width,height);
-
-  const roundRect=(x,y,w,h,r,fill,stroke)=>{
-    ctx.beginPath();
-    ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
-    ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
-    if(fill){ctx.fillStyle=fill;ctx.fill();}
-    if(stroke){ctx.strokeStyle=stroke;ctx.stroke();}
-  };
-  const text=(value,x,y,size,weight="400",color="#111827",align="left")=>{
-    ctx.font=`${weight} ${size}px Arial, sans-serif`;
-    ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline="middle";
-    ctx.fillText(String(value),x,y);
-  };
-  const line=(y)=>{ctx.strokeStyle="#e5e7eb";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(width-pad,y);ctx.stroke();};
-
-  roundRect(24,24,width-48,height-48,28,"#ffffff","#e5e7eb");
-  text("CAHESA",width/2,105,54,"800","#000000","center");
-  text("COMPROBANTE DE PAGO",width/2,155,24,"500","#64748b","center");
-
-  let y=220;
-  for(const [label,value] of rows){
-    text(label,pad,y,28,"400","#111827","left");
-    text(value,width-pad,y,28,"800","#111827","right");
-    y+=74; line(y-34);
-  }
-
-  y+=10;
-  text("Total pagado",pad,y,30,"400","#111827","left");
-  text(money(p.amount),width-pad,y,38,"800","#111827","right");
-  y+=76; line(y-38);
-
-  if(p.note){
-    text(p.note,pad,y,22,"400","#64748b","left");
-    y+=58;
-  }
-
-  text("✓ PAGO REGISTRADO",width/2,y+35,30,"800","#111827","center");
-  text("Comprobante generado por CAHESA",width/2,y+88,22,"400","#64748b","center");
+  // Imagen del comprobante, con la misma jerarquía visual que la tarjeta en pantalla.
+  // Se exporta únicamente .receipt; el diálogo y sus botones quedan fuera.
+  const scale=3,width=900,pad=58,inner=width-pad*2;
+  const rows=[["Cliente",p.clientName||"—"],["Periodo",monthLabel(p.month||"")],["Fecha de pago",receiptDisplayDate(p.paidDate)],["Método",p.method||"Efectivo"]];
+  const hasNext=!!p.nextDueDate;
+  const height=hasNext?1120:1015;
+  const canvas=document.createElement("canvas");canvas.width=width*scale;canvas.height=height*scale;
+  const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo crear el lienzo del comprobante.");ctx.scale(scale,scale);
+  ctx.fillStyle="#ffffff";ctx.fillRect(0,0,width,height);
+  const roundRect=(x,y,w,h,r,fill,stroke)=>{ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}};
+  const txt=(v,x,y,size,weight="400",color="#111827",align="left")=>{ctx.font=`${weight} ${size}px Arial, sans-serif`;ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline="middle";ctx.fillText(String(v),x,y);};
+  const rule=y=>{ctx.strokeStyle="#edf0f4";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(pad+2,y);ctx.lineTo(width-pad-2,y);ctx.stroke();};
+  roundRect(24,24,width-48,height-48,42,"#ffffff","#e7ebf2");
+  txt("CAHESA",width/2,112,54,"900","#000000","center");
+  txt("COMPROBANTE DE PAGO",width/2,174,25,"500","#64748b","center");
+  let y=300;
+  for(const [label,value] of rows){txt(label,pad,y, 30,"400");txt(value,width-pad,y,30,"800","#111827","right");y+=98;rule(y-48);}
+  y+=4;txt("Total pagado",pad,y,38,"400");txt(money(p.amount),width-pad,y,42,"800","#111827","right");y+=100;rule(y-50);
+  if(hasNext){txt("Próximo pago",pad,y,30,"400");txt(receiptDisplayDate(p.nextDueDate),width-pad,y,30,"800","#111827","right");y+=98;rule(y-48);}
+  if(p.note){y+=24;txt(p.note,pad,y,24,"400","#64748b");y+=62;}
+  y+=30;txt("✓ PAGO REGISTRADO",width/2,y,34,"800","#111827","center");txt("Comprobante generado por CAHESA",width/2,y+66,25,"400","#64748b","center");
   return canvas;
 }
 function receiptCanvasFile(p){return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"})):reject(new Error("No se pudo generar la imagen.")),"image/png",1)));}
