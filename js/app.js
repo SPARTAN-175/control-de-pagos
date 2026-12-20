@@ -2335,8 +2335,14 @@ function renderPaymentCalendar() {
 ========================================================= */
 
 function openClientHistoryDialog(clientId){
-  const rows=payments.filter(p=>p.clientId===clientId).sort((a,b)=>String(b.paidDate||"").localeCompare(String(a.paidDate||"")));
   const client=clients.find(c=>c.id===clientId);
+  const rows=payments.filter(p=>p.clientId===clientId).sort((a,b)=>String(b.paidDate||"").localeCompare(String(a.paidDate||""))).map(p=>{
+    if(p.nextDueDate||p.dueDate)return p;
+    const covered=Array.isArray(p.coveredMonths)&&p.coveredMonths.length?p.coveredMonths.slice().sort().at(-1):p.month;
+    const day=Number(p.paymentDay)||getPaymentDay(client||{});
+    const inferred=covered?monthDayDueDate(covered,day):nextDueForPaymentDay(day,dateFromIso(p.paidDate)||new Date());
+    return {...p,nextDueDate:inferred};
+  });
   $("#clientHistoryTitle").textContent=client?.name||rows[0]?.clientName||"Historial";
   $("#clientHistorySummary").textContent=`${rows.length} pago${rows.length===1?"":"s"} registrado${rows.length===1?"":"s"}`;
   $("#clientHistoryList").innerHTML=rows.length?rows.map(p=>`<button type="button" class="history-row history-clickable" data-open-receipt='${escapeHtml(JSON.stringify(p))}'><div><strong>${escapeHtml(p.paidDate||"")}</strong><span>${escapeHtml(p.method||"Efectivo")} · Folio ${escapeHtml(p.receiptNumber||p.id)}</span></div><strong class="amount-positive">${money(p.amount)}</strong></button>`).join(""):`<div class="empty-state">Este cliente todavía no tiene pagos.</div>`;
@@ -2355,7 +2361,7 @@ function receiptHtml(p){
     (p.paymentDay?nextDueForPaymentDay(p.paymentDay,dateFromIso(p.paidDate)||new Date()):"");
   return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${nextPayment?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(nextPayment))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`;
 }
-function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(p.nextDueDate)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
+function receiptShareText(p){const nextPayment=p.nextDueDate||p.dueDate||(p.paymentDay?nextDueForPaymentDay(p.paymentDay,dateFromIso(p.paidDate)||new Date()):"");return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(nextPayment)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
 let cahesaHtml2CanvasPromise=null;
 function loadCahesaHtml2Canvas(){
   if(typeof window.html2canvas==="function")return Promise.resolve(window.html2canvas);
@@ -2409,19 +2415,21 @@ async function openReceiptDialog(p){
   d.dataset.receiptJson=JSON.stringify(p);
   d._receiptFile=null;
   $("#receiptContent").innerHTML=receiptHtml(p);
-  const shareBtn=$("#shareReceiptBtn");
-  const downloadBtn=$("#downloadReceiptImageBtn");
-  // Estos controles nunca se deshabilitan: la captura ocurre en segundo plano.
-  if(shareBtn)shareBtn.disabled=false;
-  if(downloadBtn)downloadBtn.disabled=false;
+  const shareBtn=$("#shareReceiptBtn"),downloadBtn=$("#downloadReceiptImageBtn");
+  if(shareBtn)shareBtn.disabled=true;
+  if(downloadBtn)downloadBtn.disabled=true;
   d.showModal();
-  try{
+  d._receiptFilePromise=(async()=>{
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    d._receiptFile=await receiptCanvasFile(p);
-  }catch(error){
+    const file=await receiptCanvasFile(p);
+    d._receiptFile=file;
+    return file;
+  })();
+  try{await d._receiptFilePromise;}
+  catch(error){
     d._receiptFile=null;
-    console.error("CAHESA: no se pudo preparar la imagen del comprobante",error);
-    toast("No se pudo preparar la imagen. Comprueba la conexión e inténtalo de nuevo.","error");
+    console.error("CAHESA: error preparando imagen del comprobante",error);
+    toast("No se pudo preparar la imagen. Cierra y vuelve a abrir el comprobante con conexión a internet.","error");
   }finally{
     if(shareBtn)shareBtn.disabled=false;
     if(downloadBtn)downloadBtn.disabled=false;
@@ -2430,8 +2438,9 @@ async function openReceiptDialog(p){
 function printReceipt(){const content=$("#receiptContent")?.innerHTML||"",w=window.open("","_blank","width=480,height=760");if(!w){toast("El navegador bloqueó la ventana de impresión.","error");return}w.document.write(`<html><head><title>Comprobante CAHESA</title><style>body{font-family:Arial;padding:20px}.receipt{max-width:380px;margin:auto;border:1px solid #ddd;border-radius:16px;padding:22px}.receipt-line,.receipt-total{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #eee}.receipt-total{font-size:20px}.receipt-ok{text-align:center;font-weight:800;margin:18px 0}</style></head><body>${content}</body></html>`);w.document.close();setTimeout(()=>w.print(),150)}
 async function shareReceiptImage(){
   const d=$("#receiptDialog");
-  const file=d?._receiptFile;
-  if(!file){toast("El ticket todavía se está preparando.","error");return;}
+  let file=d?._receiptFile;
+  if(!file&&d?._receiptFilePromise){try{file=await d._receiptFilePromise;}catch(_){}}
+  if(!file){toast("No se pudo preparar la imagen. Cierra y vuelve a abrir el comprobante.","error");return;}
   try{
     if(navigator.share && (!navigator.canShare || navigator.canShare({files:[file]}))){
       // Importante: no hacemos ningún await antes de navigator.share().
@@ -2453,8 +2462,9 @@ async function shareReceiptImage(){
 }
 async function downloadReceiptImage(){
   const d=$("#receiptDialog");
-  const file=d?._receiptFile;
-  if(!file){toast("El ticket todavía se está preparando.","error");return;}
+  let file=d?._receiptFile;
+  if(!file&&d?._receiptFilePromise){try{file=await d._receiptFilePromise;}catch(_){}}
+  if(!file){toast("No se pudo preparar la imagen. Cierra y vuelve a abrir el comprobante.","error");return;}
   try{
     const url=URL.createObjectURL(file);
     const a=document.createElement("a");
@@ -2624,6 +2634,9 @@ $("#paymentForm").addEventListener(
           month: paidDate.slice(0, 7),
 
           coveredMonths,
+
+          nextDueDate: nextDueDate,
+          paymentDay: getPaymentDay(c),
 
           method:
             $("#paymentMethod")
