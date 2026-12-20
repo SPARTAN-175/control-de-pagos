@@ -2352,16 +2352,37 @@ function receiptDisplayDate(value){
 }
 function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(p.nextDueDate))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
 function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(p.nextDueDate)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
+let cahesaHtml2CanvasPromise=null;
+function loadCahesaHtml2Canvas(){
+  if(typeof window.html2canvas==="function")return Promise.resolve(window.html2canvas);
+  if(cahesaHtml2CanvasPromise)return cahesaHtml2CanvasPromise;
+  cahesaHtml2CanvasPromise=new Promise((resolve,reject)=>{
+    const script=document.createElement("script");
+    script.src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js";
+    script.async=true;
+    script.onload=()=>typeof window.html2canvas==="function"
+      ?resolve(window.html2canvas)
+      :reject(new Error("La biblioteca de captura no quedó disponible."));
+    script.onerror=()=>reject(new Error("No se pudo cargar la biblioteca de captura."));
+    document.head.appendChild(script);
+  }).catch(error=>{cahesaHtml2CanvasPromise=null;throw error;});
+  return cahesaHtml2CanvasPromise;
+}
 async function receiptDomToCanvas(p){
   const source=$("#receiptContent .receipt");
   if(!source)throw new Error("No se encontró el cuadro del comprobante.");
   if(document.fonts?.ready)await document.fonts.ready;
-  if(typeof window.html2canvas!=="function")throw new Error("No se cargó la biblioteca de captura.");
-  return await window.html2canvas(source,{
+  const capture=await loadCahesaHtml2Canvas();
+  const canvas=await capture(source,{
     backgroundColor:"#ffffff",
     scale:Math.max(2,Math.min(3,window.devicePixelRatio||2)),
-    useCORS:true,allowTaint:false,logging:false
+    useCORS:true,
+    allowTaint:false,
+    logging:false,
+    imageTimeout:10000
   });
+  if(!canvas.width||!canvas.height)throw new Error("La captura del comprobante quedó vacía.");
+  return canvas;
 }
 function receiptCanvasFile(p){return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"})):reject(new Error("No se pudo generar la imagen.")),"image/png",1)));}
 async function openReceiptDialog(p){
@@ -2371,37 +2392,29 @@ async function openReceiptDialog(p){
   d.dataset.receiptJson=JSON.stringify(p);
   d._receiptFile=null;
   $("#receiptContent").innerHTML=receiptHtml(p);
-  const shareBtn=$("#shareReceiptBtn"),downloadBtn=$("#downloadReceiptImageBtn");
-  // No bloquear controles durante la captura ni si la biblioteca falla.
-  shareBtn?.disabled=false;
-  downloadBtn?.disabled=false;
+  const shareBtn=$("#shareReceiptBtn");
+  const downloadBtn=$("#downloadReceiptImageBtn");
+  // Estos controles nunca se deshabilitan: la captura ocurre en segundo plano.
+  if(shareBtn)shareBtn.disabled=false;
+  if(downloadBtn)downloadBtn.disabled=false;
   d.showModal();
   try{
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     d._receiptFile=await receiptCanvasFile(p);
-  }catch(e){
-    console.error("CAHESA: error preparando imagen del comprobante",e);
-    toast("No se pudo preparar la imagen. Revisa la conexión y vuelve a intentarlo.","error");
+  }catch(error){
+    d._receiptFile=null;
+    console.error("CAHESA: no se pudo preparar la imagen del comprobante",error);
+    toast("No se pudo preparar la imagen. Comprueba la conexión e inténtalo de nuevo.","error");
   }finally{
-    shareBtn?.disabled=false;
-    downloadBtn?.disabled=false;
+    if(shareBtn)shareBtn.disabled=false;
+    if(downloadBtn)downloadBtn.disabled=false;
   }
 }
 function printReceipt(){const content=$("#receiptContent")?.innerHTML||"",w=window.open("","_blank","width=480,height=760");if(!w){toast("El navegador bloqueó la ventana de impresión.","error");return}w.document.write(`<html><head><title>Comprobante CAHESA</title><style>body{font-family:Arial;padding:20px}.receipt{max-width:380px;margin:auto;border:1px solid #ddd;border-radius:16px;padding:22px}.receipt-line,.receipt-total{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #eee}.receipt-total{font-size:20px}.receipt-ok{text-align:center;font-weight:800;margin:18px 0}</style></head><body>${content}</body></html>`);w.document.close();setTimeout(()=>w.print(),150)}
 async function shareReceiptImage(){
   const d=$("#receiptDialog");
-  let file=d?._receiptFile;
-  if(!file){
-    try{
-      const p=JSON.parse(d.dataset.receiptJson||"{}");
-      file=await receiptCanvasFile(p);
-      d._receiptFile=file;
-    }catch(e){
-      console.error("CAHESA: no se pudo generar la imagen al compartir",e);
-      toast("No se pudo generar la imagen. Intenta de nuevo con conexión a internet.","error");
-      return;
-    }
-  }
+  const file=d?._receiptFile;
+  if(!file){toast("El ticket todavía se está preparando.","error");return;}
   try{
     if(navigator.share && (!navigator.canShare || navigator.canShare({files:[file]}))){
       // Importante: no hacemos ningún await antes de navigator.share().
@@ -2423,18 +2436,8 @@ async function shareReceiptImage(){
 }
 async function downloadReceiptImage(){
   const d=$("#receiptDialog");
-  let file=d?._receiptFile;
-  if(!file){
-    try{
-      const p=JSON.parse(d.dataset.receiptJson||"{}");
-      file=await receiptCanvasFile(p);
-      d._receiptFile=file;
-    }catch(e){
-      console.error("CAHESA: no se pudo generar la imagen al guardar",e);
-      toast("No se pudo generar la imagen. Intenta de nuevo con conexión a internet.","error");
-      return;
-    }
-  }
+  const file=d?._receiptFile;
+  if(!file){toast("El ticket todavía se está preparando.","error");return;}
   try{
     const url=URL.createObjectURL(file);
     const a=document.createElement("a");
