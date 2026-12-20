@@ -2677,16 +2677,20 @@ $("#paymentForm").addEventListener(
 
       $("#paymentDialog").close();
       const currentDay=getPaymentDay(c), paidDay=dateFromIso(paidDate)?.getDate()||currentDay;
+      // El recibo debe mostrar el vencimiento recién calculado para este pago,
+      // no el dueDate anterior que todavía conserva el objeto c en memoria.
+      let receiptNextDueDate = nextDueDate;
       if(paidDay!==currentDay){
-        const changeDay=await confirmCahesa(`El día habitual es ${currentDay} y el pago se registró el día ${paidDay}.\n\n¿Deseas establecer el día ${paidDay} como nuevo día de pago?`,{title:"Actualizar día de pago",confirmText:`Cambiar a día ${paidDay}`,cancelText:"Mantener día actual",danger:false});
+        const changeDay=await confirmCahesa(`El día habitual es ${currentDay} y el pago se registró el día ${paidDay}.\\n\\n¿Deseas establecer el día ${paidDay} como nuevo día de pago?`,{title:"Actualizar día de pago",confirmText:`Cambiar a día ${paidDay}`,cancelText:"Mantener día actual",danger:false});
         if(changeDay){
           const newDue=nextDueForPaymentDay(paidDay,dateFromIso(paidDate)||new Date());
           await updateDoc(doc(db,"users",currentUser.uid,"clients",id),{paymentDay:paidDay,dueDate:newDue,updatedAt:serverTimestamp()});
           c.paymentDay=paidDay;c.dueDate=newDue;
+          receiptNextDueDate = newDue;
         }
       }
       toast(`Pago de ${money(amount)} registrado.`);
-      openReceiptDialog({id:paymentRef.id,receiptNumber,clientId:id,clientName:c.name,amount,paidDate,month:paidDate.slice(0,7),method:$("#paymentMethod").value,note:$("#paymentNote").value.trim(),nextDueDate:c.dueDate||nextDueDate});
+      openReceiptDialog({id:paymentRef.id,receiptNumber,clientId:id,clientName:c.name,amount,paidDate,month:paidDate.slice(0,7),method:$("#paymentMethod").value,note:$("#paymentNote").value.trim(),nextDueDate:receiptNextDueDate});
 
 
     } catch (err) {
