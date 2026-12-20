@@ -2350,7 +2350,11 @@ function receiptDisplayDate(value){
   const parsed=new Date(raw);
   return Number.isNaN(parsed.getTime())?raw:new Intl.DateTimeFormat("es-MX",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"UTC"}).format(parsed);
 }
-function receiptHtml(p){return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${p.nextDueDate?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(p.nextDueDate))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`}
+function receiptHtml(p){
+  const nextPayment=p.nextDueDate||p.dueDate||
+    (p.paymentDay?nextDueForPaymentDay(p.paymentDay,dateFromIso(p.paidDate)||new Date()):"");
+  return `<div class="receipt"><div class="receipt-brand">CAHESA</div><div class="receipt-title">COMPROBANTE DE PAGO</div><div class="receipt-line"><span>Cliente</span><strong>${escapeHtml(p.clientName||"—")}</strong></div><div class="receipt-line"><span>Periodo</span><strong>${escapeHtml(monthLabel(p.month||""))}</strong></div><div class="receipt-line"><span>Fecha de pago</span><strong>${escapeHtml(receiptDisplayDate(p.paidDate))}</strong></div><div class="receipt-line"><span>Método</span><strong>${escapeHtml(p.method||"Efectivo")}</strong></div><div class="receipt-total"><span>Total pagado</span><strong>${money(p.amount)}</strong></div>${nextPayment?`<div class="receipt-line"><span>Próximo pago</span><strong>${escapeHtml(receiptDisplayDate(nextPayment))}</strong></div>`:""}${p.note?`<div class="receipt-note">${escapeHtml(p.note)}</div>`:""}<div class="receipt-ok">✓ PAGO REGISTRADO</div><small>Comprobante generado por CAHESA</small></div>`;
+}
 function receiptShareText(p){return `CAHESA\nCOMPROBANTE DE PAGO\nCliente: ${p.clientName||"—"}\nPeriodo: ${monthLabel(p.month||"")}\nFecha de pago: ${receiptDisplayDate(p.paidDate)}\nPróximo pago: ${receiptDisplayDate(p.nextDueDate)}\nMonto: ${money(p.amount)}\nMétodo: ${p.method||"Efectivo"}`;}
 let cahesaHtml2CanvasPromise=null;
 function loadCahesaHtml2Canvas(){
@@ -2373,15 +2377,28 @@ async function receiptDomToCanvas(p){
   if(!source)throw new Error("No se encontró el cuadro del comprobante.");
   if(document.fonts?.ready)await document.fonts.ready;
   const capture=await loadCahesaHtml2Canvas();
-  const canvas=await capture(source,{
-    backgroundColor:"#ffffff",
-    scale:Math.max(2,Math.min(3,window.devicePixelRatio||2)),
-    useCORS:true,
-    allowTaint:false,
-    logging:false,
-    imageTimeout:10000
+  const scale=Math.max(2,Math.min(3,window.devicePixelRatio||2));
+  const inner=await capture(source,{
+    backgroundColor:"#ffffff",scale,useCORS:true,allowTaint:false,
+    logging:false,imageTimeout:10000
   });
-  if(!canvas.width||!canvas.height)throw new Error("La captura del comprobante quedó vacía.");
+  if(!inner.width||!inner.height)throw new Error("La captura del comprobante quedó vacía.");
+  // Añadir el borde gris claro redondeado del comprobante, sin incluir botones.
+  const pad=Math.max(2,Math.round(scale*1.5));
+  const canvas=document.createElement("canvas");
+  canvas.width=inner.width+pad*2;canvas.height=inner.height+pad*2;
+  const ctx=canvas.getContext("2d");
+  if(!ctx)throw new Error("No se pudo preparar la imagen del comprobante.");
+  ctx.fillStyle="#ffffff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(inner,pad,pad);
+  ctx.strokeStyle="#e1e5e8";ctx.lineWidth=Math.max(1,scale);
+  const radius=22*scale;
+  const x=ctx.lineWidth/2,y=ctx.lineWidth/2,w=canvas.width-ctx.lineWidth,h=canvas.height-ctx.lineWidth;
+  ctx.beginPath();
+  ctx.moveTo(x+radius,y);ctx.lineTo(x+w-radius,y);ctx.quadraticCurveTo(x+w,y,x+w,y+radius);
+  ctx.lineTo(x+w,y+h-radius);ctx.quadraticCurveTo(x+w,y+h,x+w-radius,y+h);
+  ctx.lineTo(x+radius,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-radius);
+  ctx.lineTo(x,y+radius);ctx.quadraticCurveTo(x,y,x+radius,y);ctx.closePath();ctx.stroke();
   return canvas;
 }
 function receiptCanvasFile(p){return receiptDomToCanvas(p).then(canvas=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(new File([blob],`ticket-cahesa-${p.paidDate||"pago"}.png`,{type:"image/png"})):reject(new Error("No se pudo generar la imagen.")),"image/png",1)));}
@@ -2671,7 +2688,7 @@ $("#paymentForm").addEventListener(
         }
       }
       toast(`Pago de ${money(amount)} registrado.`);
-      openReceiptDialog({id:paymentRef.id,receiptNumber,clientId:id,clientName:c.name,amount,paidDate,month:paidDate.slice(0,7),method:$("#paymentMethod").value,note:$("#paymentNote").value.trim(),nextDueDate:receiptNextDueDate});
+      openReceiptDialog({id:paymentRef.id,receiptNumber,clientId:id,clientName:c.name,amount,paidDate,month:paidDate.slice(0,7),method:$("#paymentMethod").value,note:$("#paymentNote").value.trim(),nextDueDate:receiptNextDueDate,paymentDay:getPaymentDay(c)});
 
 
     } catch (err) {
